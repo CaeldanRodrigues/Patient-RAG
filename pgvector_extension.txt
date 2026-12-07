@@ -1,0 +1,5 @@
+https://aiven.io/docs/products/postgresql/howto/use-pgvector
+
+CREATE EXTENSION vector;
+
+execute ./scripts/apply_vector_schema.py
