@@ -5,6 +5,7 @@ from typing import List
 
 from fastapi import FastAPI, HTTPException
 from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
 from pydantic import BaseModel
 
 from nemoguardrails import RailsConfig, LLMRails
@@ -15,14 +16,14 @@ from src.pii_redaction.presidio_service import ClinicalPIIRedactor
 
 load_dotenv()
 
-app = FastAPI(title="Zero-Trust Clinical RAG API")
+app = FastAPI(title="Patient RAG API")
 
 # Global state to hold our heavy ML models so they only load once at startup
 middleware = {}
 
 @app.on_event("startup")
 async def startup_event():
-    print("⏳ Booting Enterprise AI Middlewares...")
+    print("Booting Enterprise AI Middlewares...")
     
     # 1. Load Presidio (spaCy)
     middleware["redactor"] = ClinicalPIIRedactor()
@@ -32,7 +33,7 @@ async def startup_event():
     middleware["rails"] = LLMRails(config)
     
     # 3. Load the local embedding model matching your embedding script
-    print("⏳ Loading local BioClinical ModernBERT embedding model...")
+    print("Loading local BioClinical ModernBERT embedding model...")
     middleware["embedder"] = SentenceTransformer('NeuML/bioclinical-modernbert-base-embeddings')
     
     print("Ready on port 8000")
@@ -40,18 +41,17 @@ async def startup_event():
 
 # --- DATABASE CONNECTION HELPER ---
 def get_db_engine():
-    db_user = os.getenv("DB_USER")
-    db_pass = os.getenv("DB_PASSWORD")
-    db_host = os.getenv("DB_HOST")
-    db_port = os.getenv("DB_PORT")
-    db_name = os.getenv("DB_NAME")
+
+    db_url = os.getenv('POSTGRESDB_URI')
+    if not db_url:
+        raise ValueError("POSTGRESDB_URI is not set; configure it in the environment or .env file.")
+
+    url = make_url(db_url)
+    if url.drivername in ('postgres', 'postgresql'):
+        url = url.set(drivername='postgresql+psycopg')
+    engine = create_engine(url)    
     
-    if db_host:
-        DB_URL = f"postgresql+psycopg://{db_user}:{db_pass}@{db_host}:{db_port}/{db_name}"
-    else:
-        DB_URL = os.getenv("POSTGRES_URL", "postgresql+psycopg://postgres:password@localhost:5432/clinical_db")
-    
-    return create_engine(DB_URL)
+    return engine
 
 
 # --- MODELS ---
