@@ -22,9 +22,9 @@ def ingest_data():
         raise FileNotFoundError(f"CRITICAL: Could not find dataset at {csv_path}")
         
     # db_url = f"postgresql://{os.getenv('DB_USER')}:{os.getenv('DB_PASSWORD')}@{os.getenv('DB_HOST')}:{os.getenv('DB_PORT')}/{os.getenv('DB_NAME')}"
-    db_url = os.getenv('PGDB_URI')
+    db_url = os.getenv('POSTGRESDB_URI')
     if not db_url:
-        raise ValueError("PGDB_URI is not set; configure it in the environment or .env file.")
+        raise ValueError("POSTGRESDB_URI is not set; configure it in the environment or .env file.")
 
     url = make_url(db_url)
     if url.drivername in ('postgres', 'postgresql'):

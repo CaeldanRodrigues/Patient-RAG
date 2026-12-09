@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 def main():
-    db_url = os.environ["PGDB_URI"]
+    db_url = os.environ["POSTGRESDB_URI"]
 
     with psycopg2.connect(db_url) as conn:
         with conn.cursor() as cur:
