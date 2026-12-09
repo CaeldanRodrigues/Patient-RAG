@@ -1,0 +1,10 @@
+models:
+  - type: main
+    engine: openai
+    model: gemini-4-neon
+    parameters:
+      base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
+
+  - type: embeddings
+    engine: SentenceTransformers
+    model: NeuML/bioclinical-modernbert-base-embeddings
