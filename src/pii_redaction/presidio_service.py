@@ -3,7 +3,7 @@ from presidio_anonymizer import AnonymizerEngine
 
 class ClinicalPIIRedactor:
     def __init__(self):
-        print("Initializing Microsoft Presidio Zero-Trust Middleware...")
+        print("Initializing Microsoft Presidio Middleware...")
         self.analyzer = AnalyzerEngine()
         self.anonymizer = AnonymizerEngine()
         

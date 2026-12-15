@@ -1,6 +1,8 @@
 import streamlit as st
 import requests
 
+from src.ui.chat_state import get_patient_history
+
 API_CHAT_URL = "http://localhost:8000/api/v1/chat"
 API_PATIENTS_URL = "http://localhost:8000/api/v1/patients"
 
@@ -26,20 +28,22 @@ patient_id = st.sidebar.selectbox("Select Patient File (Type to search)", patien
 st.sidebar.info(f"Database explicitly locked to Patient: {patient_id}")
 
 # --- CHAT MEMORY ---
-if "messages" not in st.session_state:
-    st.session_state.messages = []
+if "patient_histories" not in st.session_state:
+    st.session_state.patient_histories = {}
 
-for msg in st.session_state.messages:
+messages = get_patient_history(st.session_state.patient_histories, patient_id)
+
+for msg in messages:
     st.chat_message(msg["role"]).write(msg["content"])
 
 # --- CHAT INPUT & API CALL ---
 if prompt := st.chat_input(f"Ask about patient {patient_id}'s history..."):
-    st.session_state.messages.append({"role": "user", "content": prompt})
+    messages.append({"role": "user", "content": prompt})
     st.chat_message("user").write(prompt)
 
     payload = {
         "patient_id": patient_id,
-        "messages": st.session_state.messages
+        "messages": messages
     }
 
     with st.spinner("Analyzing..."):
@@ -54,5 +58,5 @@ if prompt := st.chat_input(f"Ask about patient {patient_id}'s history..."):
         except requests.exceptions.RequestException as e:
             bot_reply = f"API Error: {e}"
 
-    st.session_state.messages.append({"role": "assistant", "content": bot_reply})
+    messages.append({"role": "assistant", "content": bot_reply})
     st.chat_message("assistant").write(bot_reply)
