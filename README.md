@@ -142,13 +142,13 @@ data/MIMIC_IV_Trasncript.csv
 
 The dataset is [available on Kaggle](https://www.kaggle.com/datasets/isaacritharson/mimic-iv-cleaned-medical-transcripts).
 
-Then create the table and append the CSV records:
+Then create the table and ingest the CSV in chunks:
 
 ```bash
 python scripts/ingest_data.py
 ```
 
-The ingestion script executes `src/db/schema.sql` and appends all 31 CSV fields to `patient_encounters`. Existing table data is not cleared, so rerunning ingestion duplicates the imported records.
+The ingestion script validates the CSV columns against the database schema, reads 1,000 rows at a time, and upserts records using a SHA-256 source key derived from their contents. On upgrade, existing rows without source keys are backfilled before importing, so reruns do not append another copy of already-ingested source rows. Adjust the chunk size with `--chunk-size`; the optional `admittime`, `dischtime`, `starttime`, and `stoptime` columns are accepted when present.
 
 ### 5. Add the vector column
 https://aiven.io/docs/products/postgresql/howto/use-pgvector
@@ -174,7 +174,16 @@ ADD COLUMN IF NOT EXISTS clinical_embedding vector(768);
 python scripts/generate_embeddings.py
 ```
 
-The script vectorizes up to 100 rows that do not yet have embeddings. It groups records into batches and stores one 768-dimensional vector per encounter. Run it again after ingesting more records.
+The script processes every encounter needing an embedding, in ascending `id` order, and saves each batch so interrupted runs can resume. It includes medication dose, dose unit, route, and available admission/order date fields in the retrieval text. The model name and requested revision are stored with each vector; rows are regenerated if either changes. Configure model, revision, batch size, and an optional row limit with:
+
+```bash
+python scripts/generate_embeddings.py \
+  --model NeuML/bioclinical-modernbert-base-embeddings \
+  --model-version main \
+  --batch-size 64
+```
+
+Use an immutable model revision (such as a repository commit hash) for reproducible embeddings. `--limit` can cap a run without preventing later runs from resuming the remaining rows.
 
 ## Running the Application
 

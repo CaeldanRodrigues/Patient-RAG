@@ -30,5 +30,10 @@ CREATE TABLE IF NOT EXISTS patient_encounters (
     drg_type VARCHAR(50),
     description TEXT,
     drg_severity VARCHAR(50),
-    drg_mortality VARCHAR(50)
+    drg_mortality VARCHAR(50),
+    source_key TEXT,
+    admittime TIMESTAMP,
+    dischtime TIMESTAMP,
+    starttime TIMESTAMP,
+    stoptime TIMESTAMP
 );

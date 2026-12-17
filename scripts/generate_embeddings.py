@@ -1,99 +1,157 @@
+import argparse
 import os
-from sqlalchemy import create_engine, text
-from sqlalchemy.engine import make_url
+
 from dotenv import load_dotenv
 from sentence_transformers import SentenceTransformer
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
 from tqdm import tqdm
 
-def generate_and_store_embeddings():
-    load_dotenv()
 
-    # db_url = os.getenv('POSTGRESDB_URI')
-    db_url = os.getenv('POSTGRESDB_URI')
+DEFAULT_MODEL = "NeuML/bioclinical-modernbert-base-embeddings"
+DATE_FIELDS = ("admittime", "dischtime", "starttime", "stoptime", "startdate", "enddate")
+RETRIEVAL_FIELDS = (
+    ("admission_type", "Admission"),
+    ("admission_location", "Admission location"),
+    ("discharge_location", "Discharge location"),
+    ("drug", "Medication"),
+    ("prod_strength", "Product strength"),
+    ("dose_val_rx", "Dose"),
+    ("dose_unit_rx", "Dose unit"),
+    ("route", "Route"),
+    ("eventtype", "Event"),
+    ("careunit", "Care unit"),
+    ("order_type", "Order type"),
+    ("order_subtype", "Order subtype"),
+    ("transaction_type", "Transaction"),
+    ("spec_type_desc", "Specimen"),
+    ("test_name", "Test"),
+    ("org_name", "Organism"),
+    ("ab_name", "Antibiotic"),
+    ("description", "Diagnosis"),
+    ("drg_severity", "Severity"),
+    ("drg_mortality", "Mortality"),
+    ("comments", "Notes"),
+)
+
+
+def build_clinical_text(row, date_fields=()):
+    components = [
+        f"{label}: {row[field]}"
+        for field, label in RETRIEVAL_FIELDS
+        if row.get(field) not in (None, "")
+    ]
+    components.extend(
+        f"{field}: {row[field]}"
+        for field in date_fields
+        if row.get(field) not in (None, "")
+    )
+    return " | ".join(components)
+
+
+def generate_and_store_embeddings(model_name=DEFAULT_MODEL, model_version="main", batch_size=64, limit=None):
+    if batch_size < 1:
+        raise ValueError("batch_size must be greater than zero.")
+    if limit is not None and limit < 1:
+        raise ValueError("limit must be greater than zero when provided.")
+
+    load_dotenv()
+    db_url = os.getenv("POSTGRESDB_URI")
     if not db_url:
         raise ValueError("POSTGRESDB_URI is not set; configure it in the environment or .env file.")
 
     url = make_url(db_url)
-    if url.drivername in ('postgres', 'postgresql'):
-        url = url.set(drivername='postgresql+psycopg')
+    if url.drivername in ("postgres", "postgresql"):
+        url = url.set(drivername="postgresql+psycopg")
     engine = create_engine(url)
-    
-    # 1. Load the BioClinical ModernBERT embedding model
-    print("Loading local BioClinical ModernBERT model...")
-    model = SentenceTransformer('NeuML/bioclinical-modernbert-base-embeddings')
-    
-    # Guardrail: Programmatically verify the output dimension is 768
-    if model.get_sentence_embedding_dimension() != 768:
-        raise ValueError("CRITICAL DIMENSION MISMATCH: Model output does not match database vector(768).")
 
-    # Increase batch size for network efficiency
-    batch_size = 2
-    # For a demo, 10,000 records is perfect to prove scale without waiting hours
-    demo_limit = 100
-    
     with engine.begin() as conn:
-        print(f"Generating batched embeddings for up to {demo_limit} patient records...")
-        
-        with tqdm(total=demo_limit, desc="Vectorizing PHI", unit="rows") as pbar:
-            processed = 0
-            
-            while processed < demo_limit:
-                # Fetch a batch of records
-                select_query = text("""
-                    SELECT id, admission_type, drug, test_name, drg_severity, description, comments 
-                    FROM patient_encounters 
-                    WHERE clinical_embedding IS NULL 
-                    LIMIT :batch_size
+        conn.execute(text("ALTER TABLE patient_encounters ADD COLUMN IF NOT EXISTS embedding_model TEXT"))
+        conn.execute(text("ALTER TABLE patient_encounters ADD COLUMN IF NOT EXISTS embedding_model_version TEXT"))
+        available_columns = {
+            row[0]
+            for row in conn.execute(
+                text("""
+                    SELECT column_name
+                    FROM information_schema.columns
+                    WHERE table_schema = current_schema()
+                      AND table_name = 'patient_encounters'
                 """)
-                batch = conn.execute(select_query, {"batch_size": batch_size}).mappings().fetchall()
-                
-                if not batch:
-                    break # No more NULL records
+            )
+        }
 
-                # print("batch", batch)
-                
-                # 1. Extract strings into a single list for parallel processing
-                clinical_texts = []
-                ids = []
-                for row in batch:
-                    components = []
-                    if row['admission_type']: components.append(f"Admission: {row['admission_type']}")
-                    if row['drug']: components.append(f"Prescribed: {row['drug']}")
-                    if row['test_name']: components.append(f"Lab Test: {row['test_name']}")
-                    if row['drg_severity']: components.append(f"Severity Level: {row['drg_severity']}")
-                    if row['description']: components.append(f"Diagnosis: {row['description']}")
-                    if row['comments']: components.append(f"Notes: {row['comments'][:250]}") # comments truncated to 250 characters
-                    
-                    clinical_texts.append(" | ".join(components))
-                    ids.append(row['id'])
-                    
-                    # print("clinical_texts", clinical_texts)
-                    # print("ids", ids)
-                
-                # 2. BATCHED ENCODING: Feed the entire list to the model at once!
-                # This engages PyTorch's parallel processing.
-                embeddings = model.encode(clinical_texts, batch_size=batch_size).tolist() #.tolist() call converts NumPy arrays to ordinary Python lists
+    date_fields = tuple(field for field in DATE_FIELDS if field in available_columns)
 
-                # print("embeddings", embeddings)
-                
-                # 3. Prepare BULK update parameters
-                update_params = [
-                    {"id": record_id, "embedding": str(emb)} 
-                    for record_id, emb in zip(ids, embeddings)
-                ]
-                
-                # 4. BULK UPDATE: execute all 250 rows in a single network round-trip
-                update_query = text("""
-                    UPDATE patient_encounters 
-                    SET clinical_embedding = :embedding 
-                    WHERE id = :id
-                """)
-                conn.execute(update_query, update_params)
-                
-                processed += len(batch)
-                pbar.update(len(batch))
+    print(f"Loading embedding model {model_name} (version {model_version})...")
+    model = SentenceTransformer(model_name, revision=model_version)
+    if model.get_sentence_embedding_dimension() != 768:
+        raise ValueError("Model output does not match the database vector(768) column.")
 
-    print("\nComplete: Clinical records are vectorized and ready for hybrid search.")
+    select_fields = ["id", *dict.fromkeys(field for field, _ in RETRIEVAL_FIELDS), *date_fields]
+    query = text(f"""
+        SELECT {", ".join(select_fields)}
+        FROM patient_encounters
+        WHERE clinical_embedding IS NULL
+           OR embedding_model IS DISTINCT FROM :model_name
+           OR embedding_model_version IS DISTINCT FROM :model_version
+        ORDER BY id ASC
+        LIMIT :batch_size
+    """)
+    update_query = text("""
+        UPDATE patient_encounters
+        SET clinical_embedding = CAST(:embedding AS vector(768)),
+            embedding_model = :model_name,
+            embedding_model_version = :model_version
+        WHERE id = :id
+    """)
+
+    processed = 0
+    with tqdm(total=limit, desc="Embedding encounters", unit="rows") as progress:
+        while limit is None or processed < limit:
+            current_batch_size = batch_size if limit is None else min(batch_size, limit - processed)
+            with engine.connect() as conn:
+                batch = conn.execute(
+                    query,
+                    {
+                        "model_name": model_name,
+                        "model_version": model_version,
+                        "batch_size": current_batch_size,
+                    },
+                ).mappings().fetchall()
+            if not batch:
+                break
+
+            clinical_texts = [build_clinical_text(row, date_fields) for row in batch]
+            embeddings = model.encode(clinical_texts, batch_size=batch_size).tolist()
+            updates = [
+                {
+                    "id": row["id"],
+                    "embedding": str(embedding),
+                    "model_name": model_name,
+                    "model_version": model_version,
+                }
+                for row, embedding in zip(batch, embeddings)
+            ]
+            with engine.begin() as conn:
+                conn.execute(update_query, updates)
+
+            processed += len(batch)
+            progress.update(len(batch))
+
+    print(f"Complete: generated or refreshed {processed} encounter embeddings.")
+
 
 if __name__ == "__main__":
-    generate_and_store_embeddings()
+    load_dotenv()
+    parser = argparse.ArgumentParser(description="Generate resumable, versioned encounter embeddings.")
+    parser.add_argument("--model", default=os.getenv("EMBEDDING_MODEL", DEFAULT_MODEL))
+    parser.add_argument("--model-version", default=os.getenv("EMBEDDING_MODEL_VERSION", "main"))
+    parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument("--limit", type=int, default=None, help="Optional maximum rows to process.")
+    args = parser.parse_args()
+    generate_and_store_embeddings(
+        model_name=args.model,
+        model_version=args.model_version,
+        batch_size=args.batch_size,
+        limit=args.limit,
+    )
