@@ -77,11 +77,26 @@ Run the commands below from the repository root.
 
 ### 1. Create a virtual environment
 
+On Ubuntu/Debian, install the matching `venv` package first if Python reports that
+`ensurepip` is not available:
+
+```bash
+sudo apt update
+sudo apt install python3.12-venv
+```
+
 ```bash
 python3.12 -m venv .venv
-source .venv312/bin/activate
+source .venv/bin/activate
 python -m pip install --upgrade pip
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
+```
+
+If environment creation failed partway through, rerun it with `--clear` to
+rebuild the incomplete `.venv`:
+
+```bash
+python3.12 -m venv --clear .venv
 ```
 
 The large spaCy model is included in `requirements.txt` and may take several minutes to download.

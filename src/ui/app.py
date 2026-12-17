@@ -1,7 +1,7 @@
 import streamlit as st
 import requests
 
-from src.ui.chat_state import get_patient_history
+from chat_state import get_patient_history
 
 API_CHAT_URL = "http://localhost:8000/api/v1/chat"
 API_PATIENTS_URL = "http://localhost:8000/api/v1/patients"
